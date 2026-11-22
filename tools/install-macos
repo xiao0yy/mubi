@@ -1,0 +1,89 @@
+#!/bin/sh
+set -eu
+cd "$(dirname "$0")/.."
+restart=false
+backend=
+source_bundle=
+while test "$#" -gt 0; do
+  option=$1
+  shift
+  case "$option" in
+    --restart) restart=true ;;
+    --cpu) backend=--cpu ;;
+    --bundle)
+      test "$#" -gt 0 || { echo "--bundle 缺少路径" >&2; exit 2; }
+      source_bundle=$1
+      shift
+      ;;
+    *) echo "usage: $0 [--cpu] [--restart] [--bundle /path/Mubi.app]" >&2; exit 2 ;;
+  esac
+done
+destination="$HOME/Library/Input Methods/Mubi.app"
+executable="$destination/Contents/MacOS/mubi-macos"
+# 只匹配安装位置的宿主，不误杀开发回归进程。
+host_pids() {
+  processes=$(ps -ax -o pid=,comm=) || return 1
+  printf '%s\n' "$processes" | awk -v path="$executable" '{
+    pid=$1; sub(/^[[:space:]]*[0-9]+[[:space:]]+/, "", $0);
+    if ($0 == path) print pid;
+  }'
+}
+pids=$(host_pids)
+if test -n "$pids" && test "$restart" = false; then
+  echo "木笔正在运行，未覆盖安装。先完成当前输入，再用 --restart 更新；更新后如应用未重连，请重启该应用。" >&2
+  exit 3
+fi
+if test -z "$source_bundle"; then
+  if test -n "$backend"; then ./tools/build-macos "$backend"; else ./tools/build-macos; fi
+  source_bundle=artifacts/Mubi.app
+fi
+test -d "$source_bundle" || { echo "安装包不存在：$source_bundle" >&2; exit 1; }
+mkdir -p "$(dirname "$destination")"
+staging=$(mktemp -d "$(dirname "$destination")/.mubi-install.XXXXXX")
+backup="$staging/previous.app"
+swapped=false
+cleanup() {
+  status=$?
+  if test "$status" -ne 0; then
+    if test "$swapped" = true; then rm -rf "$destination"; fi
+    if test -d "$backup"; then mv "$backup" "$destination"; fi
+  fi
+  rm -rf "$staging"
+}
+trap cleanup EXIT
+trap 'exit 1' HUP INT TERM
+ditto "$source_bundle" "$staging/Mubi.app"
+codesign --verify --deep --strict "$staging/Mubi.app"
+"$staging/Mubi.app/Contents/MacOS/mubi-macos" --check-resources \
+  --config "$staging/Mubi.app/Contents/Resources/config.toml"
+# 构建期间宿主可能被系统启动，替换前重新检查。
+pids=$(host_pids)
+if test -n "$pids" && test "$restart" = false; then
+  echo "构建期间木笔已启动，未覆盖安装；请完成输入后用 --restart 更新。" >&2
+  exit 3
+fi
+if test -n "$pids"; then
+  # 切出木笔后终止旧宿主；ABC 不可用时中止，保留旧安装。
+  "$executable" --restore-abc
+  for pid in $pids; do
+    kill -TERM "$pid"
+    attempts=0
+    while kill -0 "$pid" 2>/dev/null; do
+      attempts=$((attempts + 1))
+      if test "$attempts" -ge 30; then
+        echo "旧木笔未退出，已取消更新。" >&2; exit 1
+      fi
+      sleep 0.1
+    done
+  done
+fi
+if test -d "$destination"; then mv "$destination" "$backup"; fi
+mv "$staging/Mubi.app" "$destination"
+swapped=true
+"$executable" --register
+echo "已安装木笔并提交输入源启用请求；这不代表系统切换已经成功。"
+echo "请在系统设置 → 键盘 → 文本输入 → 编辑中添加「木笔五笔」，再从输入法菜单选择。"
+echo "首次安装如果无法选择，可能需要注销后重新登录。"
+if test -n "$pids"; then
+  echo "旧宿主已停止，当前使用 ABC。请重新选择木笔；尚未重连的应用需要重启。"
+fi

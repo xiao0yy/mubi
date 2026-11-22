@@ -1,0 +1,82 @@
+name: macOS release
+on:
+  push:
+    tags: ['v*']
+  workflow_dispatch:
+
+permissions:
+  contents: read
+
+jobs:
+  resources:
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          submodules: true
+      - uses: dtolnay/rust-toolchain@stable
+      - name: Verify release version
+        if: github.ref_type == 'tag'
+        run: |
+          version=$(sed -n 's/^version = "\([^"]*\)"$/\1/p' Cargo.toml)
+          test "$GITHUB_REF_NAME" = "v$version"
+      - run: ./build/prepare-resources
+      - uses: actions/upload-artifact@v4
+        with:
+          name: resources
+          if-no-files-found: error
+          path: target/resources/models/
+
+  package:
+    needs: resources
+    strategy:
+      matrix:
+        include:
+          - runner: macos-15
+            arch: arm64
+          - runner: macos-15-intel
+            arch: x86_64
+    runs-on: ${{ matrix.runner }}
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          submodules: true
+      - uses: dtolnay/rust-toolchain@stable
+      - uses: actions/download-artifact@v4
+        with:
+          name: resources
+          path: target/resources/models
+      - name: Ensure Metal compiler is available
+        if: matrix.arch == 'arm64'
+        run: xcrun -sdk macosx metal --version || xcodebuild -downloadComponent MetalToolchain
+      - run: ./tools/build-macos
+      - name: Check package architecture
+        run: test "$(lipo -archs artifacts/Mubi.app/Contents/MacOS/mubi-macos)" = "${{ matrix.arch }}"
+      - run: ./tools/package-macos --no-build
+      - uses: actions/upload-artifact@v4
+        with:
+          name: mubi-${{ matrix.arch }}
+          if-no-files-found: error
+          path: |
+            artifacts/*.pkg
+            artifacts/*.pkg.sha256
+
+  publish:
+    if: github.ref_type == 'tag'
+    needs: package
+    runs-on: ubuntu-latest
+    permissions:
+      contents: write
+    steps:
+      - uses: actions/download-artifact@v4
+        with:
+          pattern: mubi-*
+          merge-multiple: true
+          path: release
+      - name: Publish GitHub release
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: |
+          cd release
+          sha256sum --check ./*.sha256
+          gh release create "$GITHUB_REF_NAME" --repo "$GITHUB_REPOSITORY" --verify-tag --generate-notes ./*.pkg ./*.pkg.sha256

@@ -1,0 +1,35 @@
+name: Rust
+on: [push, pull_request]
+
+jobs:
+  test:
+    runs-on: ubuntu-latest
+    strategy:
+      matrix:
+        features: ["", "tiny"]
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          submodules: true
+      - uses: dtolnay/rust-toolchain@stable
+        with:
+          components: rustfmt, clippy
+      - run: cargo fmt --check
+      - run: cargo test --locked --features "${{ matrix.features }}"
+      - run: cargo clippy --locked --all-targets --features "${{ matrix.features }}" -- -D warnings
+      - name: Train and validate the release ranker
+        if: matrix.features == 'tiny'
+        run: ./build/prepare-resources
+
+  macos-host:
+    runs-on: macos-latest
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          submodules: true
+      - uses: dtolnay/rust-toolchain@stable
+        with:
+          components: rustfmt, clippy
+      - run: cargo fmt --check
+      - run: cargo test --locked --features macos-ime
+      - run: cargo clippy --locked --features macos-ime --all-targets -- -D warnings

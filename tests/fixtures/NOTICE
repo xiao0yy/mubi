@@ -1,0 +1,16 @@
+Evaluation fixtures
+
+tiny-validation.jsonl derives sixty original sentence cases from:
+https://github.com/metasequoiaime/chinese-ime-lm/blob/f4a3fc007fba051695ae8300de917bb824d458ba/eval/sentences-v1.tsv
+Copyright 2026 chinese-ime-lm contributors.
+The upstream repository distributes these cases under GPL-3.0.
+The derived fixture, including twelve additional cases and Wubi encodings, is distributed
+under GPL-3.0. See LICENSE-GPL-3.0 in this directory.
+
+This fixture's license is separate from Mubi's MIT code license.
+The upstream Rust reference implementation and model weights are separately Apache-2.0.
+
+candidate-regressions.jsonl and the new domain/counterexample sentences in
+prepare-word-ranker.rs are Mubi development fixtures. The derived mixed training
+and validation resources and correction model retain GPL-3.0; generated code
+and source tools keep Mubi's MIT implementation license.

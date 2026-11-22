@@ -1,0 +1,54 @@
+#!/bin/sh
+set -eu
+cd "$(dirname "$0")/.."
+if test "${1:-}" != --no-build; then
+  ./tools/build-macos "$@"
+fi
+bundle="$PWD/artifacts/Mubi.app"
+test -x "$bundle/Contents/MacOS/mubi-macos"
+codesign --verify --deep --strict "$bundle"
+architecture=$(lipo -archs "$bundle/Contents/MacOS/mubi-macos")
+case "$architecture" in arm64|x86_64) ;; *) echo "不支持的安装包架构：$architecture" >&2; exit 1 ;; esac
+version=$(sed -n 's/^version = "\([^"]*\)"$/\1/p' Cargo.toml)
+name="Mubi-$version-macos-$architecture"
+staging=$(mktemp -d "$PWD/artifacts/.pkg.XXXXXX")
+trap 'rm -rf "$staging"' EXIT
+trap 'exit 1' HUP INT TERM
+mkdir "$staging/scripts" "$staging/resources"
+ditto -c -k --sequesterRsrc --keepParent "$bundle" "$staging/scripts/bundle.zip"
+cp tools/install-macos "$staging/scripts/install-macos"
+cp platforms/macos/pkg-postinstall "$staging/scripts/postinstall"
+chmod 755 "$staging/scripts/postinstall" "$staging/scripts/install-macos"
+pkgbuild --nopayload --scripts "$staging/scripts" \
+  --identifier org.mubi.inputmethod.installer --version "$version" \
+  "$staging/component.pkg"
+cat > "$staging/resources/welcome.txt" <<'EOF'
+木笔五笔
+
+安装到当前登录用户的 ~/Library/Input Methods/Mubi.app。
+无需开发工具；个人配置与反馈数据会保留。
+更新前请完成当前输入，安装器会切到 ABC 并停止旧木笔。
+
+安装完成后，在系统设置 → 键盘 → 文本输入 → 编辑中添加「木笔五笔」。
+首次安装若未出现，请注销后重新登录。更新后个别应用可能需要重启。
+
+此安装包尚未取得 Developer ID 签名和 Apple 公证。
+EOF
+cat > "$staging/distribution.xml" <<EOF
+<?xml version="1.0" encoding="utf-8"?>
+<installer-gui-script minSpecVersion="2">
+  <title>木笔五笔</title>
+  <welcome file="welcome.txt" mime-type="text/plain"/>
+  <options customize="never" hostArchitectures="$architecture"/>
+  <domains enable_localSystem="true" enable_currentUserHome="false" enable_anywhere="false"/>
+  <allowed-os-versions><os-version min="14.0"/></allowed-os-versions>
+  <choices-outline><line choice="mubi"/></choices-outline>
+  <choice id="mubi" visible="false"><pkg-ref id="org.mubi.inputmethod.installer"/></choice>
+  <pkg-ref id="org.mubi.inputmethod.installer" version="$version" auth="Root">component.pkg</pkg-ref>
+</installer-gui-script>
+EOF
+productbuild --distribution "$staging/distribution.xml" --resources "$staging/resources" \
+  --package-path "$staging" "$staging/$name.pkg"
+mv "$staging/$name.pkg" "$PWD/artifacts/$name.pkg"
+(cd artifacts && shasum -a 256 "$name.pkg" > "$name.pkg.sha256")
+echo "安装包：$PWD/artifacts/$name.pkg"

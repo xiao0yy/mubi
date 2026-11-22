@@ -1,0 +1,8 @@
+{
+  "license": "Apache-2.0",
+  "attribution": "Trained on the Chinese portion of C4 (ODC-BY, https://huggingface.co/datasets/allenai/c4) and LCCC (MIT, https://github.com/thu-coai/CDial-GPT).",
+  "format": "chinese-ime-lm",
+  "version": "1",
+  "precision": "int8",
+  "sha256": "86ac529510cb3b4968a5e6ade83ec8080f5b34a0a681e75c362accbbd387d1c1"
+}

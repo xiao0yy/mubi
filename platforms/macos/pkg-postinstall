@@ -1,0 +1,18 @@
+#!/bin/sh
+set -eu
+# Installer 以 root 执行脚本；输入源注册和个人数据必须属于登录用户。
+test "${3:-/}" = / || { echo "请安装到当前启动磁盘。" >&2; exit 1; }
+user=$(/usr/bin/stat -f %Su /dev/console)
+case "$user" in root|loginwindow|_mbsetupuser|'') echo "请登录普通用户后安装木笔。" >&2; exit 1 ;; esac
+uid=$(/usr/bin/id -u "$user")
+resources=$(CDPATH= cd -- "$(dirname "$0")" && pwd)
+staging=$(/usr/bin/mktemp -d /private/tmp/mubi-pkg.XXXXXX)
+trap '/bin/rm -rf "$staging"' EXIT
+trap 'exit 1' HUP INT TERM
+# ditto 档案保留 MLX 内核签名的扩展属性。
+/usr/bin/ditto -x -k "$resources/bundle.zip" "$staging"
+/bin/mkdir "$staging/tools"
+/bin/cp "$resources/install-macos" "$staging/tools/install-macos"
+/bin/chmod 755 "$staging"
+/bin/launchctl asuser "$uid" /usr/bin/sudo -H -u "$user" \
+  /bin/sh "$staging/tools/install-macos" --bundle "$staging/Mubi.app" --restart

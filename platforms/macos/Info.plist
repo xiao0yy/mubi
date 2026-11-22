@@ -1,0 +1,41 @@
+<?xml version="1.0" encoding="UTF-8"?>
+<!DOCTYPE plist PUBLIC "-//Apple//DTD PLIST 1.0//EN" "http://www.apple.com/DTDs/PropertyList-1.0.dtd">
+<plist version="1.0"><dict>
+  <key>CFBundleInfoDictionaryVersion</key><string>6.0</string>
+  <key>CFBundleDevelopmentRegion</key><string>zh-Hans</string>
+  <key>CFBundleExecutable</key><string>mubi-macos</string>
+  <key>CFBundleIdentifier</key><string>org.mubi.inputmethod</string>
+  <key>CFBundleName</key><string>Mubi</string>
+  <key>CFBundleDisplayName</key><string>木笔</string>
+  <key>CFBundlePackageType</key><string>APPL</string>
+  <key>CFBundleIconFile</key><string>Mubi.icns</string>
+  <key>CFBundleShortVersionString</key><string>0.1.0</string>
+  <key>CFBundleVersion</key><string>3</string>
+  <key>LSMinimumSystemVersion</key><string>14.0</string>
+  <key>LSBackgroundOnly</key><true/>
+  <key>NSPrincipalClass</key><string>NSApplication</string>
+  <key>InputMethodConnectionName</key><string>org.mubi.inputmethod_Connection</string>
+  <key>InputMethodServerControllerClass</key><string>MubiInputController</string>
+  <key>InputMethodType</key><string>Keyboard</string>
+  <key>TISInputSourceID</key><string>org.mubi.inputmethod</string>
+  <key>TISIntendedLanguage</key><string>zh-Hans</string>
+  <key>TICapsLockLanguageSwitchCapable</key><true/>
+  <key>tsInputMethodIconFileKey</key><string>MubiMenu.tiff</string>
+  <key>tsInputMethodCharacterRepertoireKey</key><array><string>Hans</string><string>Latn</string></array>
+  <key>ComponentInputModeDict</key><dict>
+    <key>tsInputModeListKey</key><dict>
+      <key>org.mubi.inputmethod.wubi</key><dict>
+        <key>TISInputSourceID</key><string>org.mubi.inputmethod.wubi</string>
+        <key>tsInputModeMenuIconFileKey</key><string>MubiMenu.tiff</string>
+        <key>tsInputModePaletteIconFileKey</key><string>MubiMenu.tiff</string>
+        <key>TISIntendedLanguage</key><string>zh-Hans</string>
+        <key>tsInputModeCharacterRepertoireKey</key><array><string>Hans</string><string>Latn</string></array>
+        <key>tsInputModeDefaultStateKey</key><true/>
+        <key>tsInputModeIsVisibleKey</key><true/>
+        <key>tsInputModePrimaryInScriptKey</key><true/>
+        <key>tsInputModeScriptKey</key><string>smUnicodeScript</string>
+      </dict>
+    </dict>
+    <key>tsVisibleInputModeOrderedArrayKey</key><array><string>org.mubi.inputmethod.wubi</string></array>
+  </dict>
+</dict></plist>

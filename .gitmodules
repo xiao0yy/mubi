@@ -1,0 +1,4 @@
+[submodule "third_party/rime-wubi86-jidian"]
+	path = third_party/rime-wubi86-jidian
+	url = https://github.com/KyleBing/rime-wubi86-jidian.git
+	branch = master

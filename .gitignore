@@ -1,0 +1,6 @@
+/target
+*.lm.json
+.DS_Store
+/artifacts/
+*.safetensors
+*.log

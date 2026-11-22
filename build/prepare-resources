@@ -1,0 +1,51 @@
+#!/bin/sh
+set -eu
+cd "$(dirname "$0")/.."
+unset MUBI_LM MUBI_RANKER
+resources=target/resources
+tables=third_party/rime-wubi86-jidian
+if ! test -f "$tables/wubi86_jidian.dict.yaml"; then
+  echo "缺少极点五笔子模块，请运行 git submodule update --init" >&2
+  exit 1
+fi
+models="$resources/models"
+mkdir -p "$models"
+scratch=$(mktemp -d "$resources/.prepare.XXXXXX")
+trap 'rm -rf "$scratch"' EXIT
+trap 'exit 1' HUP INT TERM
+
+fetch() {
+  digest=$1
+  url=$2
+  destination=$3
+  if ! test -f "$destination"; then
+    curl --fail --silent --show-error --location --retry 2 "$url" -o "$scratch/download"
+    printf '%s  %s\n' "$digest" "$scratch/download" | shasum -a 256 -c -
+    mv "$scratch/download" "$destination"
+  else
+    printf '%s  %s\n' "$digest" "$destination" | shasum -a 256 -c -
+  fi
+}
+
+fetch 86ac529510cb3b4968a5e6ade83ec8080f5b34a0a681e75c362accbbd387d1c1 \
+  https://github.com/metasequoiaime/chinese-ime-lm/releases/download/model-v1/sentence-model.safetensors \
+  "$models/sentence-model.safetensors"
+if ! test -f "$models/word-model.bin"; then
+  name=lm_sc.arpa-20260629.tar.zst
+  fetch 06808333b9173e5374cf2cb5afc12d08f5625bf9abb536489cac376fc05f2e7f \
+    "https://download.fcitx-im.org/data/$name" "$scratch/$name"
+  tar -xOf "$scratch/$name" lm_sc.arpa > "$scratch/lm_sc.arpa"
+  cargo run --locked --release --example compile-word-model -- "$scratch/lm_sc.arpa" "$scratch/word-model.bin"
+  mv "$scratch/word-model.bin" "$models/word-model.bin"
+fi
+table="$tables/wubi86_jidian.dict.yaml"
+set -- --mode hybrid-search --table "$table" --tiny-model "$models/sentence-model.safetensors" \
+  --word-model "$models/word-model.bin" --tiny-backend cpu
+if ! test -f "$models/word-ranker.json" || \
+   ! cargo run --locked --release --features tiny -- check-ranker "$models/word-ranker.json" "$@"; then
+  cargo run --locked --release --example prepare-word-ranker -- "$scratch/training.jsonl" "$scratch/validation.jsonl"
+  cargo run --locked --release --features tiny -- upgrade "$@" \
+    --training "$scratch/training.jsonl" --validation "$scratch/validation.jsonl" \
+    --output "$scratch/word-ranker.json" --report "$resources/ranker-report.json"
+  mv "$scratch/word-ranker.json" "$models/word-ranker.json"
+fi

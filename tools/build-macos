@@ -1,0 +1,59 @@
+#!/bin/sh
+set -eu
+cd "$(dirname "$0")/.."
+features=macos-ime
+backend=cpu
+case "$(uname -m):${1:-}" in
+  arm64:) features=macos-ime,mlx; backend=mlx ;;
+  x86_64:|arm64:--cpu|x86_64:--cpu) ;;
+  *) echo "usage: $0 [--cpu]" >&2; exit 2 ;;
+esac
+./build/prepare-resources
+target_dir="${CARGO_TARGET_DIR:-target}"
+export MACOSX_DEPLOYMENT_TARGET="${MACOSX_DEPLOYMENT_TARGET:-14.0}"
+if test "$backend" = mlx; then
+  export MLX_RS_METAL_PATH="${MLX_RS_METAL_PATH:-$PWD/target/mlx-metal}"
+  export CMAKE_TOOLCHAIN_FILE="${CMAKE_TOOLCHAIN_FILE:-$PWD/platforms/macos/toolchain.cmake}"
+fi
+cargo build --locked --release --features "$features" --bin mubi-macos
+mkdir -p artifacts
+staging=$(mktemp -d "$PWD/artifacts/.build.XXXXXX")
+trap 'rm -rf "$staging"' EXIT
+trap 'exit 1' HUP INT TERM
+bundle="$staging/Mubi.app"
+contents="$bundle/Contents"
+resources="$contents/Resources"
+mkdir -p "$contents/MacOS" "$resources/jidian" "$resources/models" "$resources/licenses"
+cp "$target_dir/release/mubi-macos" "$contents/MacOS/"
+cp platforms/macos/Info.plist "$contents/"
+cp platforms/macos/Mubi.icns platforms/macos/MubiMenu.tiff "$resources/"
+cp -R platforms/macos/zh-Hans.lproj platforms/macos/en.lproj "$resources/"
+tables=third_party/rime-wubi86-jidian
+for dict in wubi86_jidian wubi86_jidian_user wubi86_jidian_user_hamster wubi86_jidian_extra pinyin_simp; do
+  cp "$tables/$dict.dict.yaml" "$resources/jidian/"
+done
+for file in sentence-model.safetensors word-model.bin word-ranker.json; do
+  cp "target/resources/models/$file" "$resources/models/"
+done
+cat > "$resources/config.toml" <<EOF
+table = "jidian/wubi86_jidian.dict.yaml"
+pinyin_table = "jidian/pinyin_simp.dict.yaml"
+tiny_model = "models/sentence-model.safetensors"
+word_model = "models/word-model.bin"
+ranker = "models/word-ranker.json"
+mode = "hybrid-search"
+neural_weight = 0.35
+tiny_backend = "$backend"
+EOF
+cp NOTICE LICENSE "$resources/"
+cp -R third_party/jidian third_party/chinese-ime-lm third_party/libime-lm third_party/word-ranker "$resources/licenses/"
+cp "$tables/LICENSE" "$resources/licenses/jidian/LICENSE"
+if test "$backend" = mlx; then
+  cp -R third_party/mlx "$resources/licenses/"
+  cp "$MLX_RS_METAL_PATH/mlx.metallib" "$contents/MacOS/"
+fi
+codesign --force --deep --sign - "$bundle"
+"$contents/MacOS/mubi-macos" --check-resources --tiny-backend cpu --config "$resources/config.toml"
+rm -rf artifacts/Mubi.app
+mv "$bundle" artifacts/Mubi.app
+echo "构建完成：$PWD/artifacts/Mubi.app"

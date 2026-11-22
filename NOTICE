@@ -1,0 +1,34 @@
+Mubi / 木笔
+
+Mubi code is licensed under MIT.
+
+The optional CPU backend uses chinese-ime-lm's Rust reference crate:
+https://github.com/metasequoiaime/chinese-ime-lm/tree/0609e880e9363571e10e9536049a7c69fe0b4189/reference
+Copyright 2026 chinese-ime-lm contributors. Licensed under Apache-2.0.
+The upstream repository root is GPL-3.0; only reference/ is separately Apache-2.0.
+The GPL training scripts are not bundled or linked by Mubi.
+Preserved license, upstream NOTICE and verified model metadata: third_party/chinese-ime-lm/.
+
+The separately supplied model-v1 weights declare Apache-2.0 in their metadata.
+Keep their attribution metadata with the weights:
+Trained on the Chinese portion of C4 (ODC-BY, https://huggingface.co/datasets/allenai/c4)
+and LCCC (MIT, https://github.com/thu-coai/CDial-GPT).
+
+GPU backends use mlx-rs / MLX under their respective upstream licenses.
+Bundled MLX Metal kernels are MIT licensed, copyright Apple Inc.;
+MLX-C is MIT licensed, copyright ml-explore. Preserved licenses: third_party/mlx/.
+Evaluation provenance and licensing are recorded in tests/fixtures/NOTICE.
+The bundled Jidian Wubi dictionaries are from:
+https://github.com/KyleBing/rime-wubi86-jidian
+The submodule at third_party/rime-wubi86-jidian pins the source commit.
+Its MIT license (copyright Kyle Bing) is included in Resources/licenses/jidian/.
+The bundled pinyin_simp dictionary (same Jidian commit) derives from Android
+PinyinIME and Rime pinyin-simp (Apache-2.0). Its original source header is preserved.
+Model weights are fetched during assembly and included in the macOS package.
+The bundled word-model.bin resource is converted from Fcitx/libime's
+lm_sc.arpa-20260629.tar.zst, Copyright 2022–2026 CSSlayer, LGPL-2.1-or-later.
+Its license, source URL, archive hash and reproduction instructions are preserved
+in third_party/libime-lm and the macOS bundle's Resources/licenses/libime-lm.
+The separate word-ranker.json correction resource derives from the GPL-3.0
+evaluation fixtures described in tests/fixtures/NOTICE. Its license and complete
+training/validation reproduction instructions are in third_party/word-ranker.
