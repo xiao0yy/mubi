@@ -20,6 +20,11 @@ jobs:
       - name: Train and validate the release ranker
         if: matrix.features == 'tiny'
         run: ./build/prepare-resources
+      - name: Check external Wubi sentences and local word selection
+        if: matrix.features == 'tiny'
+        run: |
+          ./tools/prepare-external-regression
+          cargo test --locked --release --features tiny --lib external_baseline -- --ignored --nocapture
 
   macos-host:
     runs-on: macos-latest

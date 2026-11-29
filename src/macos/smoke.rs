@@ -202,6 +202,7 @@ pub fn run(mtm: MainThreadMarker) -> Result<(), Error> {
         ("etwftcwgwysjrhivuerumkk", "用什么命令查看当前的端口", false),
         ("ltsfjexedhtc", "图标是有缓存么", false),
         ("vkjsceryt", "如果能的话", true),
+        ("ygegymgkwhtfpwkkrqyywulf", "请调整候选窗口的位置", true),
     ] {
         client.ivars().committed.borrow_mut().clear();
         for c in keys.chars() {

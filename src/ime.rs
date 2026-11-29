@@ -52,6 +52,7 @@ pub struct Composition {
     pub candidate_codes: Vec<String>,
     /// Missing entries consume the complete key string (traditional candidates).
     pub candidate_ends: Vec<usize>,
+    word_edits: Vec<Option<crate::presentation::WordEdit>>,
     pub selected: usize,
     pub english: bool,
     pub chinese_punctuation: bool,
@@ -81,6 +82,7 @@ impl Composition {
         self.candidate_codes.clear();
         self.candidate_ends.clear();
         self.candidates.clear();
+        self.word_edits.clear();
         self.selected = 0;
         self.selection_locked = false;
         self.last_was_digit = false;
@@ -94,6 +96,7 @@ impl Composition {
             return false;
         }
         self.candidates = candidates;
+        self.word_edits.clear();
         self.candidate_codes.clear();
         self.candidate_ends.clear();
         self.selected = 0;
@@ -114,6 +117,15 @@ impl Composition {
     }
 
     pub fn candidate_label(&self, index: usize) -> String {
+        if let Some(edit) = self.word_edit(index) {
+            let first = &self.candidates[0];
+            let position = first[..edit.range.start].chars().count() + 1;
+            return format!(
+                "第{position}字起　{} → {}",
+                self.output(&first[edit.range.clone()]),
+                self.output(&edit.replacement)
+            );
+        }
         let text = self.output(&self.candidates[index]);
         if self
             .candidate_ends
@@ -153,12 +165,23 @@ impl Composition {
                     .to_owned()
             })
             .collect();
-        let candidates = choices.into_iter().map(|c| c.text).collect();
+        let (candidates, edits) = choices.into_iter().map(|c| (c.text, c.edit)).unzip();
         if !self.update_candidates_with_codes(keys, candidates, codes) {
             return false;
         }
         self.candidate_ends = ends;
+        self.word_edits = edits;
         true
+    }
+
+    pub fn word_edit(&self, index: usize) -> Option<&crate::presentation::WordEdit> {
+        if !self.is_wubi() || index >= self.candidates.len() {
+            return None;
+        }
+        self.word_edits
+            .get(index)?
+            .as_ref()
+            .filter(|e| e.matches(&self.candidates[0], &self.candidates[index]))
     }
 
     pub fn update_reverse_candidates(
@@ -182,6 +205,9 @@ impl Composition {
     }
 
     pub fn choose(&mut self, index: usize) -> Action {
+        if let Some(edit) = self.word_edit(index) {
+            return self.commit(edit.apply(&self.candidates[0]), true);
+        }
         match self.candidates.get(index).cloned() {
             Some(text) => {
                 let end = self
@@ -1039,11 +1065,13 @@ mod tests {
                     text: "查看文件".into(),
                     consumed: 6,
                     completion: None,
+                    edit: None,
                 },
                 crate::presentation::Choice {
                     text: "查看".into(),
                     consumed: 2,
                     completion: None,
+                    edit: None,
                 },
             ]
         };

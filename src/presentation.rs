@@ -1,11 +1,74 @@
 //! Candidate selection is separate from the search pool and offline recall.
 use crate::{lexicon::Lexicon, llm_search::LlmCandidate};
-use std::collections::HashSet;
+use std::{collections::HashSet, ops::Range};
 
 pub struct Choice {
     pub text: String,
     pub consumed: usize,
     pub completion: Option<String>,
+    pub edit: Option<WordEdit>,
+}
+
+#[derive(Clone, Debug)]
+pub struct WordEdit {
+    pub(crate) range: Range<usize>,
+    pub(crate) replacement: String,
+}
+
+impl WordEdit {
+    pub(crate) fn apply(&self, sentence: &str) -> String {
+        let mut edited = sentence.to_owned();
+        edited.replace_range(self.range.clone(), &self.replacement);
+        edited
+    }
+
+    pub(crate) fn matches(&self, base: &str, target: &str) -> bool {
+        let (Some(prefix), Some(suffix)) =
+            (base.get(..self.range.start), base.get(self.range.end..))
+        else {
+            return false;
+        };
+        target
+            .strip_prefix(prefix)
+            .and_then(|s| s.strip_suffix(suffix))
+            == Some(self.replacement.as_str())
+    }
+
+    fn between(keys: &str, first: &LlmCandidate, other: &LlmCandidate) -> Option<Self> {
+        if first.completion.is_some()
+            || other.completion.is_some()
+            || first.segments.len() != other.segments.len()
+        {
+            return None;
+        }
+        let (mut key_end, mut offset, mut edit) = (0, 0, None);
+        for (a, b) in first.segments.iter().zip(&other.segments) {
+            if a.start != key_end
+                || (a.start, a.end, &a.code) != (b.start, b.end, &b.code)
+                || keys.get(a.start..a.end) != Some(a.code.as_str())
+                || !first.text.get(offset..)?.starts_with(&a.text)
+            {
+                return None;
+            }
+            let end = offset + a.text.len();
+            if a.text != b.text {
+                if edit.is_some() {
+                    return None;
+                }
+                edit = Some(Self {
+                    range: offset..end,
+                    replacement: b.text.clone(),
+                });
+            }
+            key_end = a.end;
+            offset = end;
+        }
+        edit.filter(|e| {
+            key_end == keys.len()
+                && offset == first.text.len()
+                && e.matches(&first.text, &other.text)
+        })
+    }
 }
 
 /// Show leading sentences, legal word-boundary prefixes, then remaining sentences.
@@ -31,6 +94,7 @@ pub fn choices_by_score(
                 text: c.text.clone(),
                 consumed: keys.len(),
                 completion: c.completion.clone(),
+                edit: None,
             })
             .collect();
     }
@@ -56,6 +120,11 @@ pub fn choices_by_score(
             text: candidate.text.clone(),
             consumed: keys.len(),
             completion: candidate.completion.clone(),
+            edit: if rank == 0 {
+                None
+            } else {
+                WordEdit::between(keys, first, candidate)
+            },
         };
         if rank < 3 && first_score - score <= 3.0 {
             result.push(choice);
@@ -81,6 +150,7 @@ pub fn choices_by_score(
                 text: text.clone(),
                 consumed: position,
                 completion: None,
+                edit: None,
             });
         }
     }
@@ -98,6 +168,55 @@ mod tests {
     use super::*;
     use crate::{CodeTable, decoder::CodeGraphEdge};
     use std::io::Cursor;
+
+    #[test]
+    fn word_edit_preserves_repeated_words_and_requires_the_same_exact_key_path() {
+        let keys = "abbcd";
+        let table = CodeTable::from_reader(Cursor::new("a\t甲\nbb\t甲\nbb\t乙丙\ncd\t丁\n"), false)
+            .unwrap();
+        let lexicon = Lexicon::from_table(&table);
+        let first = LlmCandidate {
+            text: "甲甲丁".into(),
+            completion: None,
+            score: 0.,
+            segments: [(0, 1, "甲"), (1, 3, "甲"), (3, 5, "丁")]
+                .into_iter()
+                .map(|(start, end, text)| CodeGraphEdge {
+                    start,
+                    end,
+                    code: keys[start..end].into(),
+                    text: text.into(),
+                })
+                .collect(),
+        };
+        let mut other = first.clone();
+        other.segments[1].text = "乙丙".into();
+        other.text = "甲乙丙丁".into();
+        let mut state = crate::ime::Composition::new();
+        state.keys = keys.into();
+        assert!(state.update_choices(
+            keys,
+            choices(keys, &[first.clone(), other.clone()], &lexicon)
+        ));
+        assert_eq!(state.candidate_label(1), "第2字起　甲 → 乙丙");
+        assert_eq!(
+            state
+                .handle(crate::ime::Key::Text("2".into()))
+                .commit
+                .as_deref(),
+            Some("甲乙丙丁")
+        );
+        assert_eq!(state.context, "甲乙丙丁");
+
+        other.completion = Some("abbcde".into());
+        assert!(WordEdit::between(keys, &first, &other).is_none());
+        other.completion = None;
+        other.segments[0].text = "乙".into();
+        other.text = "乙乙丙丁".into();
+        assert!(WordEdit::between(keys, &first, &other).is_none());
+        other.segments.remove(0);
+        assert!(WordEdit::between(keys, &first, &other).is_none());
+    }
 
     #[test]
     fn low_scoring_sentences_remain_selectable_after_prefixes() {

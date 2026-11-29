@@ -1,0 +1,72 @@
+#!/usr/bin/env python3
+"""Join frozen Wubi inputs to the two upstream answer sets."""
+import csv
+import gzip
+import hashlib
+import json
+import tempfile
+from pathlib import Path
+from urllib.request import urlopen
+
+
+ROOT = Path(__file__).resolve().parents[1]
+DEST = ROOT / "target" / "external-regression"
+
+
+def fetch(path, digest, scratch):
+    cached = DEST / Path(path).name
+    if cached.exists() and hashlib.sha256(cached.read_bytes()).hexdigest() == digest:
+        return cached
+    with urlopen("https://raw.githubusercontent.com/" + path, timeout=60) as response:
+        data = response.read()
+    if hashlib.sha256(data).hexdigest() != digest:
+        raise ValueError(f"Unexpected SHA-256 for {path}")
+    tmp = scratch / cached.name
+    tmp.write_bytes(data)
+    tmp.replace(cached)
+    return cached
+
+
+def prepare(scratch):
+    wan = fetch(
+        "amzxyz/rime-wanxiang-data/ead3c33154ca3329771cd6f4618d84ed5ae0ea0a/"
+        "tools/benchmark/rime-schema-compare/report/benchmark_all_corpus_20260421T121742Z_long_by_sentence.csv",
+        "da52dca0dd5f60fa244648c0242c061b2236ef274d5a8d78ce8f21d539a7ee9f", scratch,
+    )
+    shu = fetch(
+        "metasequoiaime/chinese-ime-lm/0b36d3fcdf524fc3388e7713839ec4530ad1304e/"
+        "eval/sentences-ctx-v1/sampled.jsonl.gz",
+        "00687bff34192338ea27a9fadb4f621ddab17ab1665b50da56bcaf0e68eeadda", scratch,
+    )
+    with wan.open(encoding="utf-8-sig", newline="") as source:
+        answers = {f"wan-{r['corpus']}-{r['index']}": ("wan", r["gold"], "")
+                   for r in csv.DictReader(source) if r["vendor"] == "wanxiang"}
+    with gzip.open(shu, "rt", encoding="utf-8") as source:
+        for r in map(json.loads, source):
+            if r["level"] == "clause" and r["style"] == "full":
+                answers[r["id"]] = ("shu", r["gold"], r["context"])
+
+    output = scratch / "cases.jsonl"
+    counts = {"wan": 0, "shu": 0}
+    edits = 0
+    with (ROOT / "tests/external/cases.tsv").open() as spec, output.open("w", encoding="utf-8") as out:
+        for row in csv.DictReader(spec, delimiter="\t"):
+            dataset, text, context = answers.pop(row["id"])
+            local = row["local_edit"] == "1"
+            result = dict(id=row["id"], keys=row["keys"], dataset=dataset, text=text, context=context,
+                          baseline_rank=int(row["baseline_rank"]), local_edit=local)
+            print(json.dumps(result, ensure_ascii=False), file=out)
+            counts[dataset] += 1
+            edits += local
+    if counts != {"wan": 246, "shu": 2484} or edits != 107 or [
+        text for _, text, _ in answers.values()
+    ] != ["谢谢你的帮助"]:
+        raise ValueError("External regression fixture and upstream samples disagree")
+    output.replace(DEST / output.name)
+    print(f"Prepared {sum(counts.values())} cases ({edits} local edits) in {DEST}")
+
+
+if __name__ == "__main__":
+    DEST.mkdir(parents=True, exist_ok=True)
+    with tempfile.TemporaryDirectory(dir=DEST) as scratch_dir:
+        prepare(Path(scratch_dir))

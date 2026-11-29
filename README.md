@@ -8,7 +8,7 @@
 
 需要 macOS 14 或更高版本。在 GitHub Releases 下载安装包时，M 系列芯片的 Mac 选 `arm64.pkg` 结尾的文件，Intel Mac 选 `x86_64.pkg` 结尾的文件。当前安装包尚未通过 Apple 公证。
 
-安装后在系统设置的「键盘 → 文本输入 → 编辑」中添加「木笔五笔」。空格选词，回车提交原始编码，`z` 后接拼音可反查单字。
+安装后在系统设置的「键盘 → 文本输入 → 编辑」中添加「木笔五笔」。空格选词，回车提交原始编码，`z` 后接拼音可反查单字。连打时，如果一个候选只和首选差一个词，候选窗会显示这个词的位置和「原词 → 备选词」。按该行数字即可替换这一处并上屏整句。
 
 ## 自定义码表
 
@@ -28,6 +28,18 @@ cargo test --locked --all-targets --features macos-ime
 极点五笔码表取自仓库锁定的子模块提交。要跟进上游 `master`，运行 `git submodule update --remote third_party/rime-wubi86-jidian`，再运行 `./build/prepare-resources` 验证新码表。
 构建时会下载并校验 `lm_sc.arpa-20260629.tar.zst` 和 `sentence-model.safetensors`。后者是 `chinese-ime-lm` 在 `model-v1` 中发布的 425 万参数版本。已有的模型资源会复用。五笔主表、导入词条、模型、训练或验证样本以及训练代码发生变化时，构建会重新训练纠错权重，通过独立验证后才替换。码表和模型随 App 分发。可用 `./tools/build-macos --cpu` 在本地验证纯 CPU 构建。
 终端评测使用 `cargo run --locked --release --features tiny -- benchmark` 或 `replay`，固定样本位于 `tests/fixtures/`。
+
+### 外部整句回归
+
+水杉 2,484 句和万象 246 句使用固定的极点五笔词组编码。测试按原始上文整串解码，检查原先正确的首选，以及原先排在前十的答案是否仍能找到。另有 107 条固定用例验证菜单数字选词，其中水杉的一条四码用例直接选择整个词条，其余 106 条验证换词后左右文字原样保留。样本仅用于评测。[数据来源与许可](tests/fixtures/NOTICE)
+
+```sh
+./build/prepare-resources
+./tools/prepare-external-regression
+cargo test --locked --release --features tiny --lib external_baseline -- --ignored --nocapture
+```
+
+基线逐句结果和汇总写入 `target/external-regression/`。
 
 ## 发布
 

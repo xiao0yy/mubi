@@ -14,3 +14,27 @@ candidate-regressions.jsonl and the new domain/counterexample sentences in
 prepare-word-ranker.rs are Mubi development fixtures. The derived mixed training
 and validation resources and correction model retain GPL-3.0; generated code
 and source tools keep Mubi's MIT implementation license.
+
+External Wubi regression cases
+
+tests/external/cases.tsv records locally derived key strings, reference ranks
+(0 means absent from the returned list), and the original local-selection case IDs.
+Keys use the longest matching dictionary entry, then its longest code with
+lexicographic tie breaking, from KyleBing/rime-wubi86-jidian at 4d08110
+(MIT, see third_party/rime-wubi86-jidian/LICENSE). Reference ranks were measured
+with qubi's CPU hybrid-search and release word-ranker on 2026-11-28.
+
+tools/prepare-external-regression fetches the following pinned upstream files
+into target/external-regression. Upstream texts and contexts retain their own
+terms. The Wubi fixtures omit a duplicate target already in qubi's validation set.
+
+Metasequoia chinese-ime-lm contributors, sentences-ctx-v1. The set selects
+Chinese government documents and dialogues from KdConv and CrossWOZ
+(Apache-2.0) and RiSAWOZ (MIT). See source-level attribution and provenance:
+https://github.com/metasequoiaime/chinese-ime-lm/tree/0b36d3fcdf524fc3388e7713839ec4530ad1304e/eval/sentences-ctx-v1
+
+Wanxiang's snapshot of gaboolic/rime-schema-compare, April 21 per-sentence CSV:
+https://github.com/amzxyz/rime-wanxiang-data/tree/ead3c33154ca3329771cd6f4618d84ed5ae0ea0a/tools/benchmark/rime-schema-compare
+https://github.com/amzxyz/rime-wanxiang-data/blob/ead3c33154ca3329771cd6f4618d84ed5ae0ea0a/LICENSE-SCOPE.md
+The repository stores IDs and derived Wubi inputs for these 246 sentences;
+the preparation step obtains the reference text from that snapshot.

@@ -25,3 +25,7 @@ pub use config::DecoderConfig;
 pub use decoder::{Candidate, DecodeError, Decoder, Segment};
 pub use evaluation::{EvaluationReport, evaluate_file};
 pub use language_model::LanguageModel;
+
+#[cfg(all(test, feature = "tiny"))]
+#[path = "../tests/external/regression.rs"]
+mod external_regression;
