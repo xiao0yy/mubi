@@ -258,14 +258,31 @@ impl Runtime {
             }
             mubi::llm_search::sort_long_candidates(candidates);
         }
-        self.observed_scores = Some((
-            context.into(),
-            keys.into(),
-            candidates
-                .iter()
-                .map(|c| (c.text.clone(), c.score))
-                .collect(),
-        ));
+    }
+
+    fn update_choices(
+        &mut self,
+        state: &mut mubi::ime::Composition,
+        keys: &str,
+        candidates: &[mubi::llm_search::LlmCandidate],
+        primary: &std::collections::HashMap<&str, f64>,
+    ) -> bool {
+        let choices =
+            mubi::presentation::choices_by_score(keys, candidates, &self.lexicon, primary);
+        if !state.update_choices(keys, choices) {
+            return false;
+        }
+        if keys.len() > 4 {
+            self.observed_scores = Some((
+                state.context.clone(),
+                keys.into(),
+                candidates
+                    .iter()
+                    .map(|c| (c.text.clone(), c.score))
+                    .collect(),
+            ));
+        }
+        true
     }
 }
 
@@ -403,8 +420,10 @@ pub fn run() -> Result<(), Error> {
         .pinyin_table
         .map(resolve)
         .unwrap_or_else(|| resource_dir.join("jidian/pinyin_simp.dict.yaml"));
-    let pinyin = mubi::CodeTable::from_path(&pinyin_table)?;
-    let reverse_lookup = ReverseLookup::new(decoder.code_table(), &pinyin);
+    let reverse_lookup = ReverseLookup::new(
+        decoder.code_table(),
+        &mubi::CodeTable::from_path(&pinyin_table)?,
+    );
     if options.check_resources {
         let _session = mubi::engine::Session::load(&options.engine)?;
         return Ok(());

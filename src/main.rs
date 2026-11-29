@@ -231,17 +231,7 @@ fn run() -> Result<(), Box<dyn std::error::Error>> {
             if top_k == 0 || beam_width < top_k {
                 return Err("要求 beam-width >= top-k > 0".into());
             }
-            let table = CodeTable::from_path(&model.table)?;
-            let lm = match &model.lm {
-                Some(path) => LanguageModel::load(path)?,
-                None => LanguageModel::default(),
-            };
-            let mut config = match &model.config {
-                Some(path) => DecoderConfig::from_path(path)?,
-                None => DecoderConfig::default(),
-            };
-            config.beam_width = beam_width;
-            let decoder = Decoder::new(table, lm, config)?;
+            let decoder = load_decoder(&model, Some(beam_width))?;
             let stdin = io::stdin();
             let mut stdout = io::stdout().lock();
             for line in stdin.lock().lines() {
@@ -294,11 +284,15 @@ fn run() -> Result<(), Box<dyn std::error::Error>> {
             top_k,
             trace,
         } => {
-            let decoder = load_decoder(&model)?;
-            print_candidates(&decoder.decode_top_k(&keys, top_k.unwrap_or(10))?, trace);
+            let decoder = load_decoder(&model, None)?;
+            let candidates = match top_k {
+                Some(limit) => decoder.decode_top_k(&keys, limit)?,
+                None => decoder.decode(&keys)?,
+            };
+            print_candidates(&candidates, trace);
         }
         Command::Interactive { model, trace } => {
-            let decoder = load_decoder(&model)?;
+            let decoder = load_decoder(&model, None)?;
             let (codes, entries) = decoder.table_size();
             println!("已加载 {codes} 种编码、{entries} 条映射。输入键串，`:q` 退出。");
             let stdin = io::stdin();
@@ -324,7 +318,7 @@ fn run() -> Result<(), Box<dyn std::error::Error>> {
             dataset,
             top_k,
         } => {
-            let decoder = load_decoder(&model)?;
+            let decoder = load_decoder(&model, None)?;
             let started = Instant::now();
             let report = evaluate_file(&decoder, dataset, top_k)?;
             let elapsed = started.elapsed();
@@ -361,17 +355,7 @@ fn run() -> Result<(), Box<dyn std::error::Error>> {
             if top_k == 0 || beam_width < top_k {
                 return Err("要求 beam-width >= top-k > 0".into());
             }
-            let mut config = match &model.config {
-                Some(path) => DecoderConfig::from_path(path)?,
-                None => DecoderConfig::default(),
-            };
-            config.beam_width = beam_width;
-            let table = CodeTable::from_path(&model.table)?;
-            let lm = match &model.lm {
-                Some(path) => LanguageModel::load(path)?,
-                None => LanguageModel::default(),
-            };
-            let decoder = Decoder::new(table, lm, config)?;
+            let decoder = load_decoder(&model, Some(beam_width))?;
             export_candidates(&decoder, &dataset, &output, top_k)?;
         }
     }
@@ -395,7 +379,38 @@ fn export_candidates(
     top_k: usize,
 ) -> Result<(), Box<dyn std::error::Error>> {
     let reader = BufReader::new(File::open(dataset)?);
-    let mut writer = BufWriter::new(File::create(output)?);
+    // Replace the target of an output symlink, even on the first export to that target.
+    let mut output = output.to_owned();
+    for _ in 0..40 {
+        if !output.is_symlink() {
+            break;
+        }
+        output = output.with_file_name(output.read_link()?);
+    }
+    if output.is_symlink() {
+        return Err("候选输出的符号链接层数过多".into());
+    }
+    let parent = output
+        .parent()
+        .filter(|p| !p.as_os_str().is_empty())
+        .unwrap_or(Path::new("."));
+    let temporary = match output.metadata() {
+        Ok(metadata) => {
+            if !metadata.is_file() || same_file::is_same_file(dataset, &output)? {
+                return Err("候选输出必须是与测试集不同的普通文件".into());
+            }
+            let temporary = tempfile::NamedTempFile::new_in(parent)?;
+            temporary
+                .as_file()
+                .set_permissions(metadata.permissions())?;
+            temporary
+        }
+        Err(error) if error.kind() == io::ErrorKind::NotFound => {
+            tempfile::Builder::new().make_in(parent, |path| File::create_new(path))?
+        }
+        Err(error) => return Err(error.into()),
+    };
+    let mut writer = BufWriter::new(temporary.as_file());
     let jsonl = dataset
         .extension()
         .is_some_and(|extension| extension == "jsonl");
@@ -433,19 +448,27 @@ fn export_candidates(
         writeln!(writer)?;
     }
     writer.flush()?;
+    drop(writer);
+    temporary.persist(output)?;
     Ok(())
 }
 
-fn load_decoder(arguments: &ModelArgs) -> Result<Decoder, Box<dyn std::error::Error>> {
+fn load_decoder(
+    arguments: &ModelArgs,
+    beam_width: Option<usize>,
+) -> Result<Decoder, Box<dyn std::error::Error>> {
     let table = CodeTable::from_path(&arguments.table)?;
     let language_model = match &arguments.lm {
         Some(path) => LanguageModel::load(path)?,
         None => LanguageModel::default(),
     };
-    let config = match &arguments.config {
+    let mut config = match &arguments.config {
         Some(path) => DecoderConfig::from_path(path)?,
         None => DecoderConfig::default(),
     };
+    if let Some(width) = beam_width {
+        config.beam_width = width;
+    }
     Ok(Decoder::new(table, language_model, config)?)
 }
 

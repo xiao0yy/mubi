@@ -22,6 +22,7 @@ struct Text {
     marked_style_valid: Cell<bool>,
     reenter_controller: Cell<*const MubiController>,
     reentry_handled: Cell<bool>,
+    secure_session: Cell<bool>,
 }
 
 define_class!(
@@ -92,6 +93,10 @@ fn send(
     let event = NSEvent::keyEventWithType_location_modifierFlags_timestamp_windowNumber_context_characters_charactersIgnoringModifiers_isARepeat_keyCode(
         NSEventType::KeyDown, NSPoint::ZERO, flags, 0., 0, None, &text, &text, false, code,
     ).ok_or("无法构造键盘事件")?;
+    // A secure session rejects IMK events. Only this local client supplies test fixtures.
+    if client.ivars().secure_session.get() {
+        return Ok(controller.process_event(&event, client));
+    }
     Ok(unsafe { msg_send![controller, handleEvent: &*event, client: client] })
 }
 
@@ -102,6 +107,18 @@ pub fn run(mtm: MainThreadMarker) -> Result<(), Error> {
     };
     let controller = MubiController::test_new(mtm, client.clone().into_super().into_super());
     controller.begin();
+    if super::controller::secure_input_enabled() {
+        if send(&controller, &client, "j", 0, NSEventModifierFlags::empty())?
+            || !controller.candidate_texts().is_empty()
+            || controller.model_pending()
+        {
+            return Err("安全输入时 IMK 仍处理了测试事件".into());
+        }
+        client.ivars().secure_session.set(true);
+        println!(
+            "PASS Secure Event Input passthrough; exercising the controller with local synthetic events"
+        );
+    }
     // No sleeps or model polling: reproduce rapid single-character input on the controller.
     let mut key_ms = Vec::new();
     let mut commit_ms = Vec::new();
@@ -225,7 +242,7 @@ pub fn run(mtm: MainThreadMarker) -> Result<(), Error> {
         }
         controller.begin();
     }
-    for selection in ["number", "mouse", "space"] {
+    for selection in ["number", "mouse", "space", "document"] {
         client.ivars().committed.borrow_mut().clear();
         for c in "etwftcwgwysjrhivue".chars() {
             send(
@@ -261,11 +278,15 @@ pub fn run(mtm: MainThreadMarker) -> Result<(), Error> {
                     let _: () = msg_send![&*controller, chooseCandidate: &*button];
                 }
             }
-            "space" => {
+            "space" | "document" => {
                 for _ in 0..partial {
                     send(&controller, &client, "", 125, NSEventModifierFlags::empty())?;
                 }
-                send(&controller, &client, " ", 49, NSEventModifierFlags::empty())?;
+                if selection == "document" {
+                    controller.click_text(&client);
+                } else {
+                    send(&controller, &client, " ", 49, NSEventModifierFlags::empty())?;
+                }
             }
             _ => {
                 send(
@@ -277,17 +298,21 @@ pub fn run(mtm: MainThreadMarker) -> Result<(), Error> {
                 )?;
             }
         }
-        if client.ivars().committed.borrow().as_str() != "用什么命令"
-            || client.ivars().marked.borrow().as_str() != "sjrhivue"
+        if selection != "document" {
+            if client.ivars().committed.borrow().as_str() != "用什么命令"
+                || client.ivars().marked.borrow().as_str() != "sjrhivue"
+            {
+                return Err("分段选词未正确保留剩余编码".into());
+            }
+            wait_model(&controller)?;
+            if controller.candidate_texts().first().map(String::as_str) != Some("查看当前") {
+                return Err("分段后的前文或剩余编码解码不正确".into());
+            }
+            send(&controller, &client, " ", 49, NSEventModifierFlags::empty())?;
+        }
+        if client.ivars().committed.borrow().as_str() != "用什么命令查看当前"
+            || !client.ivars().marked.borrow().is_empty()
         {
-            return Err("分段选词未正确保留剩余编码".into());
-        }
-        wait_model(&controller)?;
-        if controller.candidate_texts().first().map(String::as_str) != Some("查看当前") {
-            return Err("分段后的前文或剩余编码解码不正确".into());
-        }
-        send(&controller, &client, " ", 49, NSEventModifierFlags::empty())?;
-        if client.ivars().committed.borrow().as_str() != "用什么命令查看当前" {
             return Err("分段上屏丢字或重复".into());
         }
         if before != super::with_runtime(|runtime| serde_json::to_value(&runtime.feedback))? {
@@ -470,9 +495,34 @@ pub fn run(mtm: MainThreadMarker) -> Result<(), Error> {
         let _: () = msg_send![&*controller, deactivateServer: &*client];
     }
     controller.begin();
+    for key in ["e", "t", "w", "f", "t"] {
+        send(&controller, &client, key, 0, NSEventModifierFlags::empty())?;
+    }
+    let preview = controller.candidate_texts();
+    let scores = super::with_runtime(|runtime| runtime.observed_scores.clone());
+    if !controller.model_pending()
+        || preview.len() < 2
+        || scores.as_ref().map(|s| s.1.as_str()) != Some("etwft")
+    {
+        return Err("后台重排测试缺少快速预览".into());
+    }
+    send(&controller, &client, "", 125, NSEventModifierFlags::empty())?;
+    wait_model(&controller)?;
+    if controller.candidate_texts() != preview
+        || scores != super::with_runtime(|runtime| runtime.observed_scores.clone())
+    {
+        return Err("后台重排更改了锁定的候选或反馈分数".into());
+    }
+    send(&controller, &client, "", 53, NSEventModifierFlags::empty())?;
+    for key in ["e", "t", "w", "f"] {
+        send(&controller, &client, key, 0, NSEventModifierFlags::empty())?;
+    }
     client.ivars().reenter_controller.set(&*controller);
-    send(&controller, &client, "q", 0, NSEventModifierFlags::empty())?;
-    if !client.ivars().reentry_handled.get() || !client.ivars().marked.borrow().is_empty() {
+    send(&controller, &client, "t", 0, NSEventModifierFlags::empty())?;
+    if !client.ivars().reentry_handled.get()
+        || !client.ivars().marked.borrow().is_empty()
+        || controller.model_pending()
+    {
         return Err("客户端预编辑重入失败或取消后被旧状态覆盖".into());
     }
     println!("PASS synchronous client callback during marked-text update");

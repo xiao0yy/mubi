@@ -299,7 +299,6 @@ pub fn replay(
         worker.begin_sample();
         let mut steps = Vec::new();
         let mut last_first = Vec::new();
-        let mut latest = None;
         let mut submitted = Instant::now();
         for end in 1..=sample.keys.len() {
             let tick = Instant::now();
@@ -315,18 +314,14 @@ pub fn replay(
             first_times.push(first_ms);
             steps.push(serde_json::json!({"keys":keys,"first_ms":first_ms}));
             last_first = first;
-            latest = None;
             // 最后一键之后直接等待当前结果，中间按键保持输入节奏。
             if end < sample.keys.len() {
                 thread::sleep(Duration::from_millis(interval_ms).saturating_sub(tick.elapsed()));
-                latest = worker.poll();
+                worker.poll();
             }
         }
         let (final_candidates, final_ms) = if sample.keys.len() > 4 {
-            let result = match latest {
-                Some(r) => r,
-                None => worker.wait_current()?,
-            };
+            let result = worker.wait_current()?;
             let elapsed = submitted.elapsed().as_secs_f64() * 1000.0;
             let row = result.result.map_err(|e| -> Error { e.into() })?;
             (row.candidates, elapsed)

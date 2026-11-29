@@ -29,6 +29,10 @@ unsafe extern "C" {
     fn IsSecureEventInputEnabled() -> bool;
 }
 
+pub(super) fn secure_input_enabled() -> bool {
+    unsafe { IsSecureEventInputEnabled() }
+}
+
 pub struct State {
     composition: RefCell<Composition>,
     marked_keys: RefCell<String>,
@@ -251,11 +255,15 @@ impl MubiController {
     fn dispatch(&self, event: &NSEvent, client: &AnyObject) -> bool {
         debug("收到事件");
         // Secure fields and login UI must receive unmodified keys, with no model work.
-        if unsafe { IsSecureEventInputEnabled() } {
+        if secure_input_enabled() {
             self.ivars().composition.borrow_mut().clear();
             self.stop();
             return false;
         }
+        self.process_event(event, client)
+    }
+
+    pub(super) fn process_event(&self, event: &NSEvent, client: &AnyObject) -> bool {
         if event.r#type() == NSEventType::LeftMouseDown {
             self.click_text(client);
             return false;
@@ -327,14 +335,7 @@ impl MubiController {
 
     pub fn click_text(&self, client: &AnyObject) {
         if !self.ivars().composition.borrow().keys.is_empty() {
-            let key = if self.ivars().composition.borrow().is_wubi()
-                || self.ivars().composition.borrow().is_reverse_lookup()
-            {
-                Key::Space
-            } else {
-                Key::Enter
-            };
-            self.process(key, client);
+            self.process(Key::Confirm, client);
         }
         self.ivars().composition.borrow_mut().reset_session();
         self.ivars().shift_pressed.set(None);
@@ -394,7 +395,7 @@ impl MubiController {
             let state = self.ivars().composition.borrow();
             match &key {
                 _ if !state.is_wubi() || state.english => None,
-                Key::Space => Some(state.selected),
+                Key::Space | Key::Confirm => Some(state.selected),
                 Key::Text(text)
                     if text.len() == 1
                         && text.as_bytes()[0].is_ascii_digit()
@@ -506,13 +507,18 @@ impl MubiController {
             self.display(client);
             return;
         }
-        let result = with_runtime(|runtime| {
+        let pending = with_runtime(|runtime| {
             let first = mubi::engine::fast_candidates(&runtime.decoder, &keys);
             match first {
                 Ok(first) => {
                     let mut preview = first.clone();
                     runtime.personalize(&context, &keys, &mut preview);
-                    let choices = mubi::presentation::choices(&keys, &preview, &runtime.lexicon);
+                    runtime.update_choices(
+                        &mut self.ivars().composition.borrow_mut(),
+                        &keys,
+                        &preview,
+                        &Default::default(),
+                    );
                     let pending = keys.len() > 4 && runtime.worker.is_some();
                     if pending && let Some(worker) = &mut runtime.worker {
                         worker.submit(
@@ -524,41 +530,24 @@ impl MubiController {
                     } else if let Some(worker) = &mut runtime.worker {
                         worker.invalidate();
                     }
-                    Some((choices, pending))
+                    pending
                 }
                 Err(error) => {
                     if let Some(worker) = &mut runtime.worker {
                         worker.invalidate();
                     }
                     eprintln!("木笔：快速解码失败：{error}");
-                    None
+                    false
                 }
             }
         });
-        if let Some((choices, pending)) = result {
-            slow_call("候选查询", started);
-            self.update_choices(&context, &keys, choices);
-            self.display(client);
-            if pending {
-                self.start_timer();
-            } else {
-                self.stop_timer();
-            }
+        slow_call("候选查询", started);
+        if pending {
+            self.start_timer();
         } else {
-            self.display(client);
+            self.stop_timer();
         }
-    }
-
-    fn update_choices(
-        &self,
-        _context: &str,
-        keys: &str,
-        choices: Vec<mubi::presentation::Choice>,
-    ) -> bool {
-        self.ivars()
-            .composition
-            .borrow_mut()
-            .update_choices(keys, choices)
+        self.display(client);
     }
 
     pub fn poll(&self) {
@@ -570,10 +559,11 @@ impl MubiController {
             runtime.worker.as_ref().and_then(|worker| worker.poll())
         });
         if let Some(completed) = completed {
+            self.stop_timer();
             match completed.result {
                 Ok(mut row) => {
                     let context = self.ivars().composition.borrow().context.clone();
-                    let choices = with_runtime(|runtime| {
+                    let changed = with_runtime(|runtime| {
                         runtime.personalize(&context, &completed.keys, &mut row.candidates);
                         let primary = row
                             .score_breakdown
@@ -592,21 +582,19 @@ impl MubiController {
                                 )
                             })
                             .collect();
-                        mubi::presentation::choices_by_score(
+                        runtime.update_choices(
+                            &mut self.ivars().composition.borrow_mut(),
                             &completed.keys,
                             &row.candidates,
-                            &runtime.lexicon,
                             &primary,
                         )
                     });
-                    let changed = self.update_choices(&context, &completed.keys, choices);
                     if changed && let Some(client) = self.text_client() {
                         self.display(&client);
                     }
                 }
                 Err(error) => eprintln!("木笔：模型解码失败，保留快速候选：{error}"),
             }
-            self.stop_timer();
         }
     }
 

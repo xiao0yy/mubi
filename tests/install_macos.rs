@@ -63,7 +63,7 @@ fn install_with_bundle(
     );
     script(
         &root.join("artifacts/Mubi.app/Contents/MacOS/mubi-macos"),
-        "#!/bin/sh\ncase \"$1\" in\n --check-resources) exit \"${CHECK_STATUS:-0}\" ;;\n --register) exit \"${REGISTER_STATUS:-0}\" ;;\n *) exit 9 ;;\nesac\n",
+        "#!/bin/sh\ncase \"$1\" in\n --check-resources) case \"$*\" in *'--tiny-backend cpu') exit \"${CPU_CHECK_STATUS:-${CHECK_STATUS:-0}}\" ;; esac; exit \"${CHECK_STATUS:-0}\" ;;\n --register) exit \"${REGISTER_STATUS:-0}\" ;;\n *) exit 9 ;;\nesac\n",
     );
     let mut command = Command::new("sh");
     command.arg(root.join("tools/install-macos"));
@@ -128,7 +128,7 @@ fn install_checks_resources_and_rolls_back_failed_registration() {
             1
         );
     }
-    let (directory, output) = install(&[]);
+    let (directory, output) = install(&[("CHECK_STATUS", "4"), ("CPU_CHECK_STATUS", "0")]);
     assert!(
         output.status.success(),
         "{}",

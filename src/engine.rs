@@ -66,6 +66,7 @@ pub struct Args {
     pub mode: Mode,
     #[arg(long, default_value_t = 64)]
     pub pool_size: usize,
+    /// tiny-search 的搜索宽度。词模型和混合搜索使用 pool-size。
     #[arg(long, default_value_t = 8)]
     pub beam_width: usize,
     #[arg(
@@ -88,7 +89,7 @@ pub struct Args {
 }
 
 pub fn fast_decoder(args: &Args) -> Result<Decoder, Error> {
-    if args.pool_size == 0 || args.beam_width == 0 {
+    if args.pool_size == 0 || (args.mode == Mode::TinySearch && args.beam_width == 0) {
         return Err("候选池和搜索宽度必须大于 0".into());
     }
     Ok(Decoder::new(
@@ -278,6 +279,40 @@ impl TinyScorer {
         }
     }
 
+    fn hybrid_scores(
+        &mut self,
+        context: &str,
+        keys: &str,
+        texts: &[String],
+    ) -> Result<Vec<(f64, f64)>, Error> {
+        let longest = texts
+            .iter()
+            .map(|text| text.chars().count())
+            .max()
+            .unwrap_or(0);
+        self.condition(context, keys, longest);
+        if longest >= self.model.context_length() {
+            self.skipped_long += texts
+                .iter()
+                .filter(|text| text.chars().count() >= self.model.context_length())
+                .count();
+            // Compare the whole pool using word probabilities when neural scores are incomplete.
+            return Ok(vec![(0., 0.); texts.len()]);
+        }
+        Ok(self
+            .score(texts)?
+            .into_iter()
+            .zip(texts)
+            .map(|(score, text)| {
+                let correction = self
+                    .ranker
+                    .as_ref()
+                    .map_or(0., |r| r.adjustment(&self.context, text));
+                (score - correction, correction)
+            })
+            .collect())
+    }
+
     fn probabilities(&mut self, refs: &[&str]) -> Result<Vec<f32>, Error> {
         #[cfg(all(feature = "mlx", target_os = "macos"))]
         if let Some(gpu) = &mut self.gpu {
@@ -435,15 +470,23 @@ impl Session {
         texts.sort();
         texts.dedup();
         let tiny = self.tiny.as_mut().ok_or("训练需要小模型")?;
-        let longest = texts.iter().map(|t| t.chars().count()).max().unwrap_or(0);
-        tiny.condition(context, keys, longest);
-        let mut scores = tiny.score(&texts)?;
-        if let Some(word) = &mut self.word {
-            word.condition(context, self.cancellation.clone());
-            for (text, score) in texts.iter().zip(&mut scores) {
-                *score = word.complete_score(text) + self.args.neural_weight * *score;
-            }
+        if answer.chars().count() >= tiny.model.context_length() {
+            return Err("训练答案超过模型窗口，不能用于排序训练".into());
         }
+        let scores = if let Some(word) = &mut self.word {
+            word.condition(context, self.cancellation.clone());
+            texts
+                .iter()
+                .zip(tiny.hybrid_scores(context, keys, &texts)?)
+                .map(|(text, (neural, correction))| {
+                    word.complete_score(text) + self.args.neural_weight * neural + correction
+                })
+                .collect()
+        } else {
+            let longest = texts.iter().map(|t| t.chars().count()).max().unwrap_or(0);
+            tiny.condition(context, keys, longest);
+            tiny.score(&texts)?
+        };
         Ok(texts.into_iter().zip(scores).collect())
     }
 
@@ -483,8 +526,8 @@ impl Session {
                 scorer.gpu = Some(crate::tiny_mlx::TinyMlx::load(&args.tiny_model)?);
             }
             if !args.raw_unk {
-                let table = CodeTable::from_path(&args.table)?;
-                let unknown: std::collections::HashSet<_> = table
+                let unknown: std::collections::HashSet<_> = decoder
+                    .code_table()
                     .entries()
                     .flat_map(|e| e.text.chars())
                     .filter(|&c| scorer.model.token(c).is_none())
@@ -614,37 +657,21 @@ impl Session {
                     )?;
                     let texts: Vec<_> = candidates.iter().map(|c| c.text.clone()).collect();
                     let neural = if let Some(tiny) = &mut self.tiny {
-                        tiny.condition(
-                            context,
-                            keys,
-                            texts.iter().map(|s| s.chars().count()).max().unwrap_or(0),
-                        );
                         let counters = (
                             tiny.scored_characters,
                             tiny.oov_characters,
                             tiny.skipped_long,
                         );
-                        let scores = tiny.score(&texts)?;
+                        let scores = tiny.hybrid_scores(context, keys, &texts)?;
                         chars = tiny.scored_characters - counters.0;
                         oov = tiny.oov_characters - counters.1;
                         skipped = tiny.skipped_long - counters.2;
                         scores
                     } else {
-                        vec![0.; texts.len()]
+                        vec![(0., 0.); texts.len()]
                     };
-                    for (candidate, neural) in candidates.iter_mut().zip(neural) {
+                    for (candidate, (neural, correction)) in candidates.iter_mut().zip(neural) {
                         let word = word.complete_score(&candidate.text);
-                        let correction = self.tiny.as_ref().map_or(0., |t| {
-                            t.ranker
-                                .as_ref()
-                                .map_or(0., |r| r.adjustment(&t.context, &candidate.text))
-                        });
-                        // Keep correction weights separate from neural log probabilities.
-                        let neural = if neural <= -1e8 {
-                            0.
-                        } else {
-                            neural - correction
-                        };
                         candidate.score = word + self.args.neural_weight * neural + correction;
                         score_breakdown.push(ScoreBreakdown {
                             text: candidate.text.clone(),
@@ -1028,6 +1055,52 @@ mod tests {
         let scored = scorer.scored_characters;
         scorer.score(&texts).unwrap();
         assert_eq!(scorer.scored_characters, scored);
+    }
+
+    #[test]
+    #[ignore = "需要本机已校验的小模型权重"]
+    fn hybrid_uses_word_scores_for_all_candidates_when_one_exceeds_the_window() {
+        use clap::Parser;
+        #[derive(Parser)]
+        struct Cli {
+            #[command(flatten)]
+            args: Args,
+        }
+        let mut args =
+            Cli::parse_from(["test", "--mode", "hybrid-search", "--beam-width", "0"]).args;
+        let dir = tempfile::tempdir().unwrap();
+        args.table = dir.path().join("table.tsv");
+        args.word_model = dir.path().join("words.bin");
+        args.lm = None;
+        args.ranker = None;
+        let short = "我";
+        let long = "我".repeat(128);
+        fs::write(&args.table, format!("abcd\t{short}\nabcd\t{long}\ne\t好\n")).unwrap();
+        let arpa = format!("\\1-grams:\n-9 <unk> 0\n-1 {short}好 0\n-2 {long}好 0\n\\end\\\n");
+        crate::word_lm::WordModel::from_arpa(io::Cursor::new(arpa))
+            .unwrap()
+            .write(&args.word_model)
+            .unwrap();
+        let mut session = Session::load(&args).unwrap();
+        let row = session.decode("", "abcde").unwrap();
+        assert_eq!(row.tiny_skipped_long, 1);
+        assert_eq!(row.candidates[0].text, "我好");
+        assert_eq!(row.score_breakdown.len(), 2);
+        let training = session
+            .training_candidates("", "abcde", "我好", None)
+            .unwrap();
+        for score in row.score_breakdown {
+            assert_eq!(
+                (score.neural, score.correction, score.total),
+                (0., 0., score.word)
+            );
+            assert!(training.contains(&(score.text, score.total)));
+        }
+        assert!(
+            session
+                .training_candidates("", "abcde", &format!("{long}好"), None)
+                .is_err()
+        );
     }
 
     #[test]

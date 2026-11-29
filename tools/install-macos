@@ -54,8 +54,11 @@ trap cleanup EXIT
 trap 'exit 1' HUP INT TERM
 ditto "$source_bundle" "$staging/Mubi.app"
 codesign --verify --deep --strict "$staging/Mubi.app"
-"$staging/Mubi.app/Contents/MacOS/mubi-macos" --check-resources \
-  --config "$staging/Mubi.app/Contents/Resources/config.toml"
+check_resources() {
+  "$staging/Mubi.app/Contents/MacOS/mubi-macos" --check-resources \
+    --config "$staging/Mubi.app/Contents/Resources/config.toml" "$@"
+}
+check_resources || check_resources --tiny-backend cpu
 # 构建期间宿主可能被系统启动，替换前重新检查。
 pids=$(host_pids)
 if test -n "$pids" && test "$restart" = false; then

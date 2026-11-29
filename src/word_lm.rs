@@ -165,9 +165,6 @@ impl WordModel {
             }
             trie[node].word = Some(id as u32);
         }
-        for node in &mut trie {
-            node.children.sort_unstable_by_key(|(ch, _)| *ch);
-        }
         Ok(Self {
             words,
             // The string-to-ID map is only needed while constructing the model.

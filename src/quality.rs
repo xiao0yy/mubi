@@ -139,10 +139,13 @@ impl Ranker {
         let mut expected = Binding::from_args(args)?;
         // Hybrid correction features and corpus search are device independent.
         // Keep the training backend as provenance, while allowing the CPU fallback.
-        if args.mode == Mode::HybridSearch
-            && let Some(binding) = &ranker.binding
-        {
-            expected.backend = binding.backend;
+        if let Some(binding) = &ranker.binding {
+            if args.mode == Mode::HybridSearch {
+                expected.backend = binding.backend;
+            }
+            if args.mode != Mode::TinySearch {
+                expected.beam_width = binding.beam_width;
+            }
         }
         if ranker.binding.as_ref() != Some(&expected) {
             return Err("排序权重与当前模型、码表或搜索配置不匹配；请重新训练验证".into());
@@ -263,9 +266,6 @@ pub fn upgrade(
             .iter()
             .find(|(text, _)| *text == sample.text)
             .ok_or("训练答案未评分")?;
-        if positive.1 <= -1e8 {
-            return Err("训练答案超过模型窗口，不能用于排序训练".into());
-        }
         let positive_features = features(&sample.context, &sample.text);
         for (text, score) in &candidates {
             if text == &sample.text || *score <= -1e8 {
@@ -456,7 +456,11 @@ mod tests {
         ranker.binding.as_mut().unwrap().backend = TrainingBackend::Mlx;
         fs::write(&path, serde_json::to_vec(&ranker).unwrap()).unwrap();
         args.tiny_backend = TinyBackend::Cpu;
+        args.beam_width = 0;
         assert!(Ranker::load_compatible(&path, &args).is_ok());
+        args.pool_size += 1;
+        assert!(Ranker::load_compatible(&path, &args).is_err());
+        args.pool_size -= 1;
         args.neural_weight += 0.1;
         assert!(Ranker::load_compatible(&path, &args).is_err());
         args.neural_weight = 0.35;

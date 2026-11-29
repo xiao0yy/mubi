@@ -9,6 +9,8 @@ pub enum Key {
     Backspace,
     Escape,
     Space,
+    /// Finish the complete input before the document moves its cursor.
+    Confirm,
     Enter,
     Up,
     Down,
@@ -380,6 +382,7 @@ impl Composition {
         }
         let after_digit = std::mem::take(&mut self.last_was_digit);
         match key {
+            Key::Confirm if !self.keys.is_empty() => return self.commit(self.preferred(), true),
             Key::TogglePunctuation => {
                 self.chinese_punctuation = !self.chinese_punctuation;
                 return Self::changed();
@@ -396,6 +399,8 @@ impl Composition {
                         InputMode::Wubi
                     };
                     self.ascii_backup = None;
+                    self.selected = 0;
+                    self.selection_locked = false;
                     return Self::changed();
                 }
                 return self.commit_raw(self.keys.clone(), true);
@@ -426,6 +431,7 @@ impl Composition {
             _ => {}
         }
         if self.english {
+            self.context.clear();
             return Action::default();
         }
         if self.mode == InputMode::Ascii {
@@ -651,12 +657,11 @@ impl Composition {
                 self.context.clear();
                 action
             }
-            Key::PassThrough => {
+            Key::Space if self.full_shape => self.commit(" ".into(), true),
+            _ => {
                 self.context.clear();
                 Action::default()
             }
-            Key::Space if self.full_shape => self.commit(" ".into(), true),
-            _ => Action::default(),
         }
     }
 }
@@ -664,6 +669,45 @@ impl Composition {
 #[cfg(test)]
 mod tests {
     use super::*;
+    #[test]
+    fn inline_english_restores_candidates_after_navigation() {
+        for keys in ["abc", "zni"] {
+            let mut state = Composition::new();
+            raw_input(&mut state, keys);
+            let refresh = |state: &mut Composition| {
+                let words = vec!["甲".into(), "乙".into()];
+                if state.is_reverse_lookup() {
+                    state.update_reverse_candidates(keys, words, vec![])
+                } else {
+                    state.update_candidates(keys, words)
+                }
+            };
+            assert!(refresh(&mut state));
+            state.handle(Key::Down);
+            state.handle(Key::InlineEnglish);
+            state.handle(Key::InlineEnglish);
+            assert!(refresh(&mut state));
+            assert_eq!(state.handle(Key::Space).commit.as_deref(), Some("甲"));
+        }
+    }
+
+    #[test]
+    fn idle_editing_and_cursor_keys_forget_the_old_context() {
+        for key in [
+            Key::Backspace,
+            Key::Enter,
+            Key::Up,
+            Key::PageUp,
+            Key::PageDown,
+            Key::Tab,
+        ] {
+            let mut state = composing();
+            state.handle(Key::Space);
+            assert!(!state.context.is_empty());
+            assert!(!state.handle(key).handled);
+            assert!(state.context.is_empty());
+        }
+    }
     #[test]
     fn pinyin_reverse_mode_selects_characters_and_rejects_wubi_results() {
         let mut state = Composition::new();
@@ -1019,6 +1063,12 @@ mod tests {
         state.update_choices("abcdef", make_choices());
         state.handle(Key::Down);
         assert!(!state.update_choices("abcdef", make_choices()));
+        let mut clicked = state.clone();
+        assert_eq!(
+            clicked.handle(Key::Confirm).commit.as_deref(),
+            Some("查看文件")
+        );
+        assert!(clicked.keys.is_empty());
         assert_eq!(state.handle(Key::Space).commit.as_deref(), Some("查看"));
         assert_eq!(state.keys, "cdef");
         state.handle(Key::Escape);

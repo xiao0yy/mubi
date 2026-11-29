@@ -41,11 +41,24 @@ fi
 table="$tables/wubi86_jidian.dict.yaml"
 set -- --mode hybrid-search --table "$table" --tiny-model "$models/sentence-model.safetensors" \
   --word-model "$models/word-model.bin" --tiny-backend cpu
-if ! test -f "$models/word-ranker.json" || \
-   ! cargo run --locked --release --features tiny -- check-ranker "$models/word-ranker.json" "$@"; then
-  cargo run --locked --release --example prepare-word-ranker -- "$scratch/training.jsonl" "$scratch/validation.jsonl"
-  cargo run --locked --release --features tiny -- upgrade "$@" \
-    --training "$scratch/training.jsonl" --validation "$scratch/validation.jsonl" \
-    --output "$scratch/word-ranker.json" --report "$resources/ranker-report.json"
-  mv "$scratch/word-ranker.json" "$models/word-ranker.json"
+shasum -a 256 Cargo.toml Cargo.lock build/prepare-resources build/prepare-word-ranker.rs \
+  tests/fixtures/tiny-validation.jsonl tests/fixtures/candidate-regressions.jsonl \
+  src/main.rs src/quality.rs src/engine.rs src/feedback.rs src/decoder.rs src/code_table.rs \
+  src/config.rs src/language_model.rs src/lexicon.rs src/llm_search.rs src/word_lm.rs > "$scratch/recipe"
+ranker_stamp() {
+  cat "$scratch/recipe"
+  shasum -a 256 < "$1"
+}
+stamp="$models/word-ranker.inputs.sha256"
+if test -f "$models/word-ranker.json" && ranker_stamp "$models/word-ranker.json" > "$scratch/stamp" && \
+   cmp -s "$scratch/stamp" "$stamp" && \
+   cargo run --locked --release --features tiny -- check-ranker "$models/word-ranker.json" "$@"; then
+  exit 0
 fi
+cargo run --locked --release --example prepare-word-ranker -- "$scratch/training.jsonl" "$scratch/validation.jsonl"
+cargo run --locked --release --features tiny -- upgrade "$@" \
+  --training "$scratch/training.jsonl" --validation "$scratch/validation.jsonl" \
+  --output "$scratch/word-ranker.json" --report "$resources/ranker-report.json"
+ranker_stamp "$scratch/word-ranker.json" > "$scratch/stamp"
+mv "$scratch/word-ranker.json" "$models/word-ranker.json"
+mv "$scratch/stamp" "$stamp"

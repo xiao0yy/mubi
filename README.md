@@ -26,12 +26,12 @@ cargo test --locked --all-targets --features macos-ime
 ```
 
 极点五笔码表取自仓库锁定的子模块提交。要跟进上游 `master`，运行 `git submodule update --remote third_party/rime-wubi86-jidian`，再运行 `./build/prepare-resources` 验证新码表。
-构建时会下载并校验 `lm_sc.arpa-20260629.tar.zst` 和 `sentence-model.safetensors`。后者是 `chinese-ime-lm` 在 `model-v1` 中发布的 425 万参数版本。已有的模型资源会复用。五笔主表或导入词条变化导致纠错权重不匹配时，构建会重新训练，通过独立验证后才替换权重。码表和模型随 App 分发。可用 `./tools/build-macos --cpu` 在本地验证纯 CPU 构建。
+构建时会下载并校验 `lm_sc.arpa-20260629.tar.zst` 和 `sentence-model.safetensors`。后者是 `chinese-ime-lm` 在 `model-v1` 中发布的 425 万参数版本。已有的模型资源会复用。五笔主表、导入词条、模型、训练或验证样本以及训练代码发生变化时，构建会重新训练纠错权重，通过独立验证后才替换。码表和模型随 App 分发。可用 `./tools/build-macos --cpu` 在本地验证纯 CPU 构建。
 终端评测使用 `cargo run --locked --release --features tiny -- benchmark` 或 `replay`，固定样本位于 `tests/fixtures/`。
 
 ## 发布
 
-GitHub Actions 在 push 和 PR 上执行测试，并使用锁定的码表训练、验证纠错权重。推送匹配 Cargo 版本的 `v*` 标签时，发布工作流生成一份模型资源，供 Apple Silicon 和 Intel 两个打包任务共用，然后上传 PKG 和 SHA-256 校验文件。手动运行工作流可预检构建并下载产物。
+GitHub Actions 在 push 和 PR 上执行测试，并使用锁定的码表训练、验证纠错权重。推送匹配 Cargo 版本的 `v*` 标签时，发布工作流生成一份模型资源，供 Apple Silicon 和 Intel 两个打包任务共用。Apple Silicon 还需通过 Metal 与 CPU 的模型评分对照测试。两个架构都需通过 App 内置的原生输入测试，才会发布 PKG 和 SHA-256 校验文件。手动运行工作流可预检构建并下载产物。
 
 ## 第三方项目与致谢
 
