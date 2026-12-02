@@ -486,12 +486,31 @@ pub fn run(mtm: MainThreadMarker) -> Result<(), Error> {
     if *client.ivars().committed.borrow() != format!("你你{second}") {
         return Err("反查数字选择未上屏第二候选".into());
     }
+    for (keys, expected) in [("znihao", "你好"), ("zxi'an", "西安")] {
+        client.ivars().committed.borrow_mut().clear();
+        for key in keys.chars() {
+            send(
+                &controller,
+                &client,
+                &key.to_string(),
+                0,
+                NSEventModifierFlags::empty(),
+            )?;
+        }
+        if controller.candidate_texts().first().map(String::as_str) != Some(expected) {
+            return Err(format!("拼音反查 {keys} 缺少首选「{expected}」").into());
+        }
+        send(&controller, &client, " ", 49, NSEventModifierFlags::empty())?;
+        if client.ivars().committed.borrow().as_str() != expected {
+            return Err(format!("拼音反查未上屏「{expected}」").into());
+        }
+    }
     if super::with_runtime(|runtime| serde_json::to_string(runtime.feedback.as_ref().unwrap()))?
         != feedback_before
     {
         return Err("拼音反查污染了五笔改选反馈".into());
     }
-    println!("PASS z + pinyin → character candidate → commit, click and feedback isolation");
+    println!("PASS z + pinyin → character and phrase selection, commit and feedback isolation");
     unsafe {
         let _: () = msg_send![&*controller, deactivateServer: &*client];
     }

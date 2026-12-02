@@ -422,7 +422,7 @@ pub fn run() -> Result<(), Error> {
         .unwrap_or_else(|| resource_dir.join("jidian/pinyin_simp.dict.yaml"));
     let reverse_lookup = ReverseLookup::new(
         decoder.code_table(),
-        &mubi::CodeTable::from_path(&pinyin_table)?,
+        &mubi::CodeTable::from_pinyin_path(&pinyin_table)?,
     );
     if options.check_resources {
         let _session = mubi::engine::Session::load(&options.engine)?;

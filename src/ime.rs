@@ -531,10 +531,9 @@ impl Composition {
         }
         if self.is_reverse_lookup()
             && let Key::Text(text) = &key
-            && (text == "'"
-                || (self.keys.ends_with('\'') && text.bytes().all(|c| c.is_ascii_lowercase())))
+            && text == "'"
         {
-            if text == "'" && !self.keys.ends_with('\'') {
+            if self.keys.len() > 1 && !self.keys.ends_with('\'') {
                 self.keys.push('\'');
                 self.candidates.clear();
                 self.candidate_codes.clear();
@@ -758,6 +757,8 @@ mod tests {
         state.handle(Key::Text("'".into()));
         assert_eq!(state.keys, "zni'");
         state.handle(Key::Text("a".into()));
+        assert_eq!(state.keys, "zni'a");
+        state.handle(Key::Backspace);
         assert_eq!(state.keys, "zni'");
         state.handle(Key::Backspace);
         assert_eq!(state.keys, "zni");

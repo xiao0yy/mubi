@@ -37,12 +37,20 @@ impl CodeTable {
     /// TSV 格式为 `编码<TAB>文字<TAB>可选频率`；Rime 格式为
     /// `文字<TAB>编码<TAB>可选频率`，文件头 `...` 之前的 YAML 会被忽略。
     pub fn from_path(path: impl AsRef<Path>) -> Result<Self, CodeTableError> {
-        let path = path.as_ref();
+        Self::load_path(path.as_ref(), false)
+    }
+
+    /// 拼音词典的编码可用空格或分音符分隔音节。
+    pub fn from_pinyin_path(path: impl AsRef<Path>) -> Result<Self, CodeTableError> {
+        Self::load_path(path.as_ref(), true)
+    }
+
+    fn load_path(path: &Path, pinyin: bool) -> Result<Self, CodeTableError> {
         let is_rime = path
             .file_name()
             .and_then(|name| name.to_str())
             .is_some_and(|name| name.ends_with(".dict.yaml") || name.ends_with(".dict.yml"));
-        Self::from_reader(Cursor::new(Self::source_from_path(path)?), is_rime)
+        Self::read_table(Cursor::new(Self::source_from_path(path)?), is_rime, pinyin)
     }
 
     /// 合并 Rime 附加词库；排序仍由主字典声明，原始文件保持不变。
@@ -111,6 +119,14 @@ impl CodeTable {
 
     /// 从一个可逐行读取的输入构造码表。
     pub fn from_reader(reader: impl BufRead, is_rime: bool) -> Result<Self, CodeTableError> {
+        Self::read_table(reader, is_rime, false)
+    }
+
+    fn read_table(
+        reader: impl BufRead,
+        is_rime: bool,
+        pinyin: bool,
+    ) -> Result<Self, CodeTableError> {
         let mut raw = Vec::new();
         let mut rime_body = !is_rime;
         let mut sort_by_weight = false;
@@ -143,18 +159,20 @@ impl CodeTable {
             } else {
                 (columns[0].trim_ascii(), columns[1].trim_ascii())
             };
-            // Rime 扩展表可含当前五笔字母键域之外的条目；不将它们加入编码图。
-            if is_rime
-                && (text.is_empty()
-                    || code.is_empty()
-                    || !code.bytes().all(|byte| byte.is_ascii_alphabetic()))
-            {
-                continue;
-            }
-            if code.is_empty()
-                || text.is_empty()
-                || !code.bytes().all(|byte| byte.is_ascii_alphabetic())
-            {
+            let letters = |s: &str| !s.is_empty() && s.bytes().all(|b| b.is_ascii_alphabetic());
+            let valid = if pinyin {
+                !code.is_empty()
+                    && code
+                        .split_ascii_whitespace()
+                        .flat_map(|s| s.split('\''))
+                        .all(letters)
+            } else {
+                letters(code)
+            };
+            if !valid || text.is_empty() {
+                if is_rime {
+                    continue;
+                }
                 return Err(CodeTableError::InvalidLine {
                     line: line_number + 1,
                     reason: "编码和文字不能为空，编码只能包含英文字母",
