@@ -43,7 +43,7 @@ cargo test --locked --release --features tiny --lib external_baseline -- --ignor
 
 ## 发布
 
-GitHub Actions 在 push 和 PR 上执行测试，并使用锁定的码表训练、验证纠错权重。推送匹配 Cargo 版本的 `v*` 标签时，发布工作流生成一份模型资源，供 Apple Silicon 和 Intel 两个打包任务共用。Apple Silicon 还需通过 Metal 与 CPU 的模型评分对照测试。两个架构都需通过 App 内置的原生输入测试，才会发布 PKG 和 SHA-256 校验文件。手动运行工作流可预检构建并下载产物。
+GitHub Actions 在分支推送和 PR 上执行测试，并使用锁定的码表训练、验证纠错权重。推送匹配 Cargo 版本的 `v*` 标签时，同一标签的发布任务串行执行。如果该版本已发布，就跳过构建。发布工作流生成一份模型资源，供 Apple Silicon 和 Intel 两个打包任务共用。Apple Silicon 还需通过 Metal 与 CPU 的模型评分对照测试。两个架构都需通过 App 内置的原生输入测试，才会发布 PKG 和 SHA-256 校验文件。手动运行工作流可预检构建并下载产物。
 
 ## 第三方项目与致谢
 
